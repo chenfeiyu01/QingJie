@@ -291,7 +291,7 @@ static NSColor *green(void) { return [NSColor colorWithSRGBRed:0.05 green:0.83 b
         [self refresh]; return;
     }
     _edges = [self edgesAt:_anchor];
-    if (event.clickCount == 2 && NSPointInRect(_anchor,_selection)) { [self copySelection:nil]; return; }
+    if (event.clickCount == 2 && ![NSUserDefaults.standardUserDefaults boolForKey:@"DisableDoubleClick"] && NSPointInRect(_anchor,_selection)) { [self copySelection:nil]; return; }
     if (_edges) _gesture = Resizing;
     else if (NSPointInRect(_anchor,_selection)) { _gesture = Moving; [NSCursor.closedHandCursor set]; }
     else { _gesture = Pending; _selection = NSZeroRect; _hover = [self windowAt:_anchor]; }

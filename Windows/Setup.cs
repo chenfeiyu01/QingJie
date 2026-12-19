@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("轻截安装程序")]
 [assembly: AssemblyProduct("QingJie")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 static class Setup {
     static void Verify(Stream stream) {
@@ -54,7 +54,7 @@ static class Setup {
                 throw new Exception("需要 Windows 10 或以上及 .NET Framework 4.8。");
             string target = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "QingJie", "QingJie.exe");
             string link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "轻截.lnk");
-            if (MessageBox.Show("为当前用户安装或更新轻截，并添加开始菜单快捷方式？\n\n" + target, "轻截 1.1", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+            if (MessageBox.Show("为当前用户安装或更新轻截，并添加开始菜单快捷方式？\n\n" + target, "轻截 1.2", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
             using (var mutex = new System.Threading.Mutex(true, @"Local\QingJie.Desktop", out bool first)) {
                 if (!first) throw new Exception("请从托盘退出轻截后重新安装。");
                 Install(target);

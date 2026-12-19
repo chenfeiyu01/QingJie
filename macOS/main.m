@@ -1,3 +1,4 @@
+#import "ShortcutSettings.h"
 #import <Cocoa/Cocoa.h>
 #import <Carbon/Carbon.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -27,6 +28,8 @@ static const UInt32 HotKeyID = 1;
 @property(assign) EventHandlerRef handler;
 @property(strong) NSMenuItem *captureItem;
 @property(strong) NSMenuItem *shortcutStatus;
+@property(strong) ShortcutSettings *settings;
+@property UInt32 code, mods;
 @property(strong) NSTimer *retryTimer;
 - (void)startCapture;
 @end
@@ -61,27 +64,56 @@ static OSStatus handleShortcut(EventHandlerCallRef next, EventRef event, void *c
     self.captureItem.target = self;
     self.shortcutStatus = [menu addItemWithTitle:@"快捷键暂不可用，可点上方截图" action:nil keyEquivalent:@""];
     [menu addItem:NSMenuItem.separatorItem];
+    [menu addItemWithTitle:@"设置…" action:@selector(preferences:) keyEquivalent:@","].target = self;
     [menu addItemWithTitle:@"退出轻截" action:@selector(terminate:) keyEquivalent:@""].target = NSApp;
     self.statusItem.menu = menu;
     button.toolTip = @"轻截 · 点按截图";
-    if (self.handler) [self reserveShortcut];
+    NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:@"Shortcut"];
+    self.code = [saved[@"code"] unsignedIntValue];
+    self.mods = [saved[@"mods"] unsignedIntValue];
+    if (!ShortcutTitle(self.code,self.mods)) { self.code = kVK_ANSI_A; self.mods = cmdKey|shiftKey; }
+    [self reserveShortcut];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{ cleanCLIImages(); });
 }
 
-- (void)reserveShortcut {
+- (void)preferences:(id)sender {
+    if (self.selecting) return;
+    if (!self.settings) {
+        self.settings = [ShortcutSettings new];
+        __weak CaptureApp *weak = self;
+        self.settings.apply = ^BOOL(UInt32 code, UInt32 mods) {
+            return [weak bind:code modifiers:mods] == noErr;
+        };
+    }
+    [self.settings present:ShortcutTitle(self.code,self.mods) available:self.hotKey != NULL];
+}
+
+- (OSStatus)bind:(UInt32)code modifiers:(UInt32)mods {
+    if (!self.handler || !ShortcutTitle(code,mods)) return paramErr;
+    if (self.hotKey && code == self.code && mods == self.mods) return noErr;
     EventHotKeyID identifier = {HotKeySignature, HotKeyID};
     EventHotKeyRef hotKey = NULL;
-    OSStatus status = RegisterEventHotKey(kVK_ANSI_A, cmdKey | shiftKey, identifier,
-                                          GetApplicationEventTarget(), kEventHotKeyExclusive, &hotKey);
-    if (status == noErr) {
-        self.hotKey = hotKey;
-        [self.retryTimer invalidate];
-        self.retryTimer = nil;
-        self.shortcutStatus.hidden = YES;
-        self.captureItem.title = @"截取区域　⌘⇧A";
-        self.statusItem.button.toolTip = @"轻截 · ⌘⇧A 截取区域";
-    } else if (status == eventHotKeyExistsErr && !self.retryTimer) {
-        self.shortcutStatus.title = @"⌘⇧A 已被占用，释放后将自动启用";
+    OSStatus status = RegisterEventHotKey(code, mods, identifier, GetApplicationEventTarget(),
+                                          kEventHotKeyExclusive, &hotKey);
+    if (status != noErr) return status;
+    if (self.hotKey) UnregisterEventHotKey(self.hotKey);
+    self.hotKey = hotKey;
+    self.code = code;
+    self.mods = mods;
+    [NSUserDefaults.standardUserDefaults setObject:@{@"code":@(code),@"mods":@(mods)} forKey:@"Shortcut"];
+    [self.retryTimer invalidate];
+    self.retryTimer = nil;
+    self.shortcutStatus.hidden = YES;
+    NSString *title = ShortcutTitle(code,mods);
+    self.captureItem.title = [@"截取区域　" stringByAppendingString:title];
+    self.statusItem.button.toolTip = [@"轻截 · " stringByAppendingString:title];
+    [self.settings updated:title];
+    return noErr;
+}
+
+- (void)reserveShortcut {
+    if ([self bind:self.code modifiers:self.mods] == eventHotKeyExistsErr && !self.retryTimer) {
+        self.shortcutStatus.title = [ShortcutTitle(self.code,self.mods) stringByAppendingString:@" 已被占用，释放后将自动启用"];
         self.statusItem.button.toolTip = self.shortcutStatus.title;
         self.retryTimer = [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer) {
             [self reserveShortcut];
@@ -252,6 +284,8 @@ static OSStatus handleShortcut(EventHandlerCallRef next, EventRef event, void *c
 
 - (void)startCapture {
     if (self.selecting) return;
+    if (self.settings.recording) { [self.settings stopRecording]; return; }
+    [self.settings.window orderOut:nil];
     self.selecting = YES;
     NSUInteger generation = ++self.generation;
     NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;

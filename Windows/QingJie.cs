@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("轻截")]
 [assembly: System.Reflection.AssemblyProduct("QingJie")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
 
 static class Program {
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
@@ -17,7 +17,7 @@ static class Program {
         try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) {}
         Application.EnableVisualStyles();
         using (var instance = new System.Threading.Mutex(true, @"Local\QingJie.Desktop", out bool first)) {
-            if (!first) { MessageBox.Show("轻截已在托盘运行。按 Ctrl + Shift + A 截图。","轻截"); return; }
+            if (!first) { MessageBox.Show("轻截已在托盘运行。点击托盘图标截图。","轻截"); return; }
             using (var tray = new Tray()) Application.Run();
         }
     }
@@ -29,10 +29,24 @@ sealed class Tray : NativeWindow, IDisposable {
     readonly NotifyIcon icon;
     readonly Timer retry = new Timer { Interval=2000 };
     Editor editor;
+    PreferencesForm settings;
+    Keys shortcut = Preferences.Read();
+    int registered;
+    ToolStripMenuItem capture;
     public Tray() {
         CreateHandle(new CreateParams());
         var menu = new ContextMenuStrip();
-        menu.Items.Add("截取区域",null,(s,e)=> Start());
+        capture = new ToolStripMenuItem("截取区域",null,(s,e)=> Start());
+        menu.Items.Add(capture);
+        menu.Items.Add("设置…",null,(s,e)=> {
+            if(editor!=null) return;
+            if(settings==null) {
+                settings=new PreferencesForm(shortcut,registered!=0,Bind);
+                settings.FormClosed += (sender,args)=>settings=null;
+            }
+            settings.Show(); settings.Activate();
+        });
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出轻截",null,(s,e)=> Application.Exit());
         icon = new NotifyIcon { Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath), ContextMenuStrip=menu, Visible=true };
         icon.MouseClick += (s,e)=> { if (e.Button==MouseButtons.Left) Start(); };
@@ -40,24 +54,47 @@ sealed class Tray : NativeWindow, IDisposable {
         Register();
         icon.ShowBalloonTip(3000,"轻截",icon.Text,ToolTipIcon.Info);
     }
+    bool Bind(Keys keys) {
+        if(registered!=0 && keys==shortcut) return true;
+        int next = registered==1 ? 2 : 1;
+        uint mods = 0x4000u | ((keys & Keys.Control)!=0 ? 2u : 0u) |
+            ((keys & Keys.Shift)!=0 ? 4u : 0u) | ((keys & Keys.Alt)!=0 ? 1u : 0u);
+        if(!RegisterHotKey(Handle,next,mods,(uint)(keys & Keys.KeyCode))) return false;
+        try { if(keys!=shortcut) Preferences.Save(keys); }
+        catch { UnregisterHotKey(Handle,next); throw; }
+        if(registered!=0) UnregisterHotKey(Handle,registered);
+        registered=next;
+        shortcut=keys;
+        retry.Stop();
+        capture.ShortcutKeyDisplayString=Preferences.Title(keys);
+        icon.Text="轻截 · "+Preferences.Title(keys);
+        settings?.Registered();
+        return true;
+    }
     void Register() {
-        retry.Enabled = !RegisterHotKey(Handle,1,0x4006,(uint)Keys.A);
-        icon.Text = retry.Enabled ? "快捷键被占用，点击图标截图" : "轻截 · Ctrl + Shift + A";
+        if(!Bind(shortcut)) {
+            retry.Start();
+            icon.Text="快捷键被占用，点击图标截图";
+        }
     }
     protected override void WndProc(ref Message m) {
-        if (m.Msg==0x312 && m.WParam.ToInt32()==1) Start();
+        if (m.Msg==0x312 && m.WParam.ToInt32()==registered) {
+            if(settings!=null && settings.Recording) settings.CancelRecording();
+            else Start();
+        }
         base.WndProc(ref m);
     }
     void Start() {
         if (editor!=null) return;
         try {
+            settings?.Close();
             editor=new Editor();
             editor.FormClosed += (s,e)=> editor=null;
             editor.Show(); editor.Activate();
         } catch(Exception ex) { editor?.Dispose(); editor=null; MessageBox.Show(ex.Message,"截图失败"); }
     }
     public void Dispose() {
-        retry.Dispose(); UnregisterHotKey(Handle,1); icon.Visible=false;
+        settings?.Dispose(); retry.Dispose(); if(registered!=0) UnregisterHotKey(Handle,registered); icon.Visible=false;
         icon.ContextMenuStrip.Dispose(); icon.Dispose(); DestroyHandle();
     }
 }
@@ -201,7 +238,7 @@ sealed class Editor : Form {
     protected override void OnMouseDown(MouseEventArgs e) {
         if(e.Button==MouseButtons.Right) { Close(); return; }
         if(e.Button!=MouseButtons.Left) return;
-        if(e.Clicks==2 && tool==Tool.Select && selection.Contains(e.Location)) { Export("copy"); return; }
+        if(Preferences.DoubleClickCopy && e.Clicks==2 && tool==Tool.Select && selection.Contains(e.Location)) { Export("copy"); return; }
         CommitText(); Focus(); origin=e.Location; initial=selection; edges=Edges(origin);
         if(tool!=Tool.Select && !selection.IsEmpty) {
             if(!selection.Contains(origin)) return;
@@ -212,7 +249,7 @@ sealed class Editor : Form {
                 input.ForeColor=colors[color]; input.Text=""; input.Show(); input.Focus(); return;
             }
             mode=Mode.Draw;
-        } else if(e.Clicks==2 && selection.Contains(origin)) { Export("copy"); return; }
+        }
         else if(edges!=0) mode=Mode.Resize;
         else if(selection.Contains(origin)) mode=Mode.Move;
         else { mode=Mode.Create; selection=Rectangle.Empty; }
